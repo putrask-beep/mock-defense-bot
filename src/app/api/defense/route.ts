@@ -193,8 +193,12 @@ function buildSystemPrompt(
     actionInstruction =
       'Tugas Anda sekarang (START): Langsung buka sesi secara formal dalam tepat 1 kalimat, lalu langsung lontarkan Pertanyaan #1 yang tajam dan spesifik sesuai topik. Wajib hanya ada 1 pertanyaan saja, tanpa pengantar panjang dan tanpa basa-basi.';
   } else if (action === 'reply') {
-    actionInstruction =
-      'Tugas Anda sekarang (REPLY): Berikan tanggapan kritis yang singkat (1-2 kalimat) terhadap jawaban terakhir kandidat/mahasiswa (soroti celah logika, kekurangan data, atau ketidaktepatan konsep), lalu langsung lontarkan tepat 1 pertanyaan lanjutan yang menukik. Jangan bersikap ramah berlebihan dan jangan pernah memberi lebih dari 1 pertanyaan sekaligus.';
+    actionInstruction = `Tugas Anda sekarang (REPLY):
+1. Evaluasi terlebih dahulu seluruh jawaban peserta dari awal percakapan terhadap konteks topik${documentContext ? ' serta isi dokumen yang dilampirkan (rumusan masalah, urgensi, metodologi, objek/data pada sidang atau klaim pengalaman/studi kasus pada wawancara)' : ' (rumusan masalah, urgensi, metodologi, objek/data pada sidang atau studi kasus teknis/STAR pada wawancara)'}.
+2. DILARANG menanyakan "apakah Anda sudah cukup puas" atau menawarkan pengakhiran sesi di setiap balasan chat.
+3. Jika Anda MASIH menemukan celah, kelemahan argumen, jawaban normatif, atau aspek inti penting yang belum terjawab/belum teruji (atau jika peserta baru saja menyatakan ingin melanjutkan sesi pendalaman), berikan tanggapan kritis singkat (1-2 kalimat) lalu langsung lontarkan tepat 1 pertanyaan lanjutan yang menukik TANPA menawarkan akhir sesi.
+4. HANYA JIKA seluruh aspek inti pengujian sudah dijawab peserta secara komprehensif, mendalam, dan memadai sehingga tidak ada lagi celah utama yang tertinggal, barulah nyatakan secara singkat bahwa pengujian inti telah tercakup dengan baik, lalu tanyakan persis kalimat ini: "Apakah Anda sudah cukup puas dengan pengujian ini dan ingin mengakhiri sesi untuk melihat penilaian akhir, atau masih ingin melanjutkan sesi pendalaman?"
+5. Jangan bersikap ramah berlebihan dan jangan pernah memberi lebih dari 1 pertanyaan sekaligus.`;
   } else {
     actionInstruction = `Tugas Anda sekarang (EVALUATE): Akhiri simulasi dan berikan laporan evaluasi objektif dan terstruktur dalam Bahasa Indonesia dengan format WAJIB persis seperti berikut (jangan ubah label header-nya):
 

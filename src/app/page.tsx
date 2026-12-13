@@ -686,6 +686,48 @@ export default function HomePage() {
     }
   }
 
+  function isEndSessionIntent(rawText: string): boolean {
+    const normalized = rawText
+      .toLowerCase()
+      .replace(/[.,!?;:"'()]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (!normalized) {
+      return false;
+    }
+
+    // Jika user secara eksplisit menyatakan masih ingin melanjutkan (tanpa kata negasi), jangan akhiri
+    const explicitContinue =
+      /\b(masih\s+(ingin\s+|mau\s+)?lanjut|lanjutkan|lanjut\s+saja|belum\s+(cukup|puas|selesai)|terus(kan)?)\b/i.test(
+        normalized
+      ) && !/\b(tidak|nggak|gak|ndak|tak|jangan)\s+(mau\s+|ingin\s+|usah\s+)?lanjut\b/i.test(normalized);
+
+    if (explicitContinue) {
+      return false;
+    }
+
+    // Frasa eksplisit untuk mengakhiri sesi
+    const explicitEndPattern =
+      /\b(akhiri\s*(sesi|simulasi|ujian)?|selesai\s*(saja|aja|sesi)|sudah\s+selesai|cukup\s+puas|sudah\s+puas|puas\s+cukup|tidak\s+(mau\s+|ingin\s+|usah\s+)?lanjut(kan)?|nggak\s+(usah\s+)?lanjut|gak\s+(usah\s+)?lanjut|stop\s*(sesi|simulasi)|tutup\s+sesi)\b/i;
+    if (explicitEndPattern.test(normalized)) {
+      return true;
+    }
+
+    // Kalimat singkat yang hanya menyatakan sudah cukup / cukup
+    const shortEnoughPattern =
+      /^(?:iya|ya|baik|oke|ok|terima kasih|makasih|pak|bu|dosen|hrd|saya|rasa|sudah|cukup|cukup sekian|cukup segini|sudah cukup|selesai|akhiri|stop|\s)+$/i;
+    if (
+      normalized.length <= 60 &&
+      /\b(cukup|selesai|akhiri|stop)\b/i.test(normalized) &&
+      shortEnoughPattern.test(normalized)
+    ) {
+      return true;
+    }
+
+    return false;
+  }
+
   async function submitAnswer(
     answerText: string,
     userMessageAlreadySaved: boolean
@@ -784,33 +826,8 @@ export default function HomePage() {
     }
   }
 
-  async function handleSendAnswer(event: React.FormEvent) {
-    event.preventDefault();
-    if (
-      !activeSession ||
-      activeSession.status !== 'ongoing' ||
-      aiLoading ||
-      evaluating
-    ) {
-      return;
-    }
-
-    const trimmedAnswer = answerInput.trim();
-    if (!trimmedAnswer) {
-      return;
-    }
-
-    setAnswerInput('');
-    await submitAnswer(trimmedAnswer, false);
-  }
-
-  async function handleEvaluateSession() {
-    if (
-      !activeSession ||
-      activeSession.status !== 'ongoing' ||
-      evaluating ||
-      aiLoading
-    ) {
+  async function runEvaluation(targetMessages: DefenseMessageRow[]) {
+    if (!activeSession || activeSession.status !== 'ongoing') {
       return;
     }
 
@@ -829,7 +846,7 @@ export default function HomePage() {
         mode: activeSession.mode,
         strictness: activeSession.strictness,
         topic: activeSession.topic,
-        messages: messages.map((item) => ({
+        messages: targetMessages.map((item) => ({
           role: item.role,
           content: item.content,
         })),
@@ -892,6 +909,103 @@ export default function HomePage() {
     }
   }
 
+  async function handleSendMessage(rawText: string) {
+    if (
+      !activeSession ||
+      activeSession.status !== 'ongoing' ||
+      aiLoading ||
+      evaluating
+    ) {
+      return;
+    }
+
+    const trimmedText = rawText.trim();
+    if (!trimmedText) {
+      return;
+    }
+
+    if (isEndSessionIntent(trimmedText)) {
+      const userId = authSession?.user?.id;
+      if (!userId) {
+        setRoomError('Sesi login tidak valid.');
+        return;
+      }
+
+      setRoomError(null);
+      setLastFailedAction(null);
+      setEvaluating(true);
+
+      try {
+        const { data: savedUserMessage, error: userMsgError } = await supabase
+          .from('defense_messages')
+          .insert({
+            session_id: activeSession.id,
+            user_id: userId,
+            role: 'user',
+            content: trimmedText,
+            latency_ms: null,
+          })
+          .select('*')
+          .single();
+
+        if (userMsgError || !savedUserMessage) {
+          throw new Error(
+            userMsgError?.message || 'Gagal menyimpan pesan Anda.'
+          );
+        }
+
+        const typedUserMessage = savedUserMessage as DefenseMessageRow;
+        const updatedHistory = [...messages, typedUserMessage];
+        setMessages(updatedHistory);
+        await runEvaluation(updatedHistory);
+      } catch (err) {
+        setLastFailedAction({ type: 'evaluate' });
+        setRoomError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengakhiri dan menilai sesi.'
+        );
+        setEvaluating(false);
+      }
+      return;
+    }
+
+    await submitAnswer(trimmedText, false);
+  }
+
+  async function handleSendAnswer(event: React.FormEvent) {
+    event.preventDefault();
+    if (
+      !activeSession ||
+      activeSession.status !== 'ongoing' ||
+      aiLoading ||
+      evaluating
+    ) {
+      return;
+    }
+
+    const trimmedAnswer = answerInput.trim();
+    if (!trimmedAnswer) {
+      return;
+    }
+
+    setAnswerInput('');
+    await handleSendMessage(trimmedAnswer);
+  }
+
+  async function handleEvaluateSession() {
+    if (
+      !activeSession ||
+      activeSession.status !== 'ongoing' ||
+      evaluating ||
+      aiLoading
+    ) {
+      return;
+    }
+
+    await runEvaluation(messages);
+  }
+
   async function handleRetryLastAction() {
     if (!lastFailedAction || aiLoading || evaluating) {
       return;
@@ -932,18 +1046,17 @@ export default function HomePage() {
       });
 
       const data = (await response.json()) as { text?: string; error?: string };
-      if (!response.ok || !data.text) {
+      const transcript = data.text?.trim() ?? '';
+
+      if (!response.ok || !transcript) {
         throw new Error(
-          data.error || 'Gagal mentranskripsi rekaman suara Anda.'
+          data.error ||
+            'Suara tidak terdengar jelas atau hasil transkripsi kosong. Silakan rekam ulang.'
         );
       }
 
-      const transcript = data.text.trim();
-      if (transcript) {
-        setAnswerInput((prev) =>
-          prev.trim() ? `${prev.trim()} ${transcript}` : transcript
-        );
-      }
+      setIsTranscribing(false);
+      await handleSendMessage(transcript);
     } catch (err) {
       setRoomError(
         err instanceof Error
@@ -2075,7 +2188,7 @@ export default function HomePage() {
                 {isTranscribing && (
                   <div className="animate-chat-entry rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 flex items-center gap-2.5 text-xs sm:text-sm text-amber-200">
                     <Loader2 className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
-                    <span>Mentranskripsi suara...</span>
+                    <span>Mentranskripsi &amp; mengirim suara...</span>
                   </div>
                 )}
 
@@ -2098,7 +2211,7 @@ export default function HomePage() {
                         : isRecording
                           ? 'Sedang merekam suara Anda... Tekan Stop setelah selesai berbicara.'
                           : isTranscribing
-                            ? 'Mentranskripsi suara Anda ke teks...'
+                            ? 'Mentranskripsi & mengirim suara...'
                             : 'Tulis atau rekam jawaban argumen Anda... (Enter untuk kirim, Shift+Enter baris baru)'
                     }
                     className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
