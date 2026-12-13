@@ -11,10 +11,16 @@ import {
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_MODELS = ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'] as const;
 const GEMINI_MODELS = [
-  'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-3.8-flash',
 ] as const;
+
+const MAX_WINDOW_MESSAGES = 6;
+const MAX_OLD_MESSAGE_CHARS = 1200;
+const MAX_LATEST_USER_MESSAGE_CHARS = 2500;
+const MAX_CHAT_OUTPUT_TOKENS = 600;
+const MAX_EVALUATE_OUTPUT_TOKENS = 1200;
 
 interface DefenseRequestBody {
   mode: DefenseMode;
@@ -126,6 +132,41 @@ function sanitizeMessages(rawMessages: unknown): DefenseChatMessage[] | null {
   }
 
   return parsed;
+}
+
+function truncateMessageContent(content: string, maxChars: number): string {
+  if (content.length <= maxChars) {
+    return content;
+  }
+  return `${content.slice(0, maxChars - 3)}...`;
+}
+
+function applySlidingWindow(
+  messages: DefenseChatMessage[]
+): DefenseChatMessage[] {
+  if (messages.length === 0) {
+    return [];
+  }
+
+  const recent = messages.slice(-MAX_WINDOW_MESSAGES);
+  let lastUserIndex = -1;
+  for (let i = recent.length - 1; i >= 0; i--) {
+    if (recent[i].role === 'user') {
+      lastUserIndex = i;
+      break;
+    }
+  }
+
+  return recent.map((msg, index) => {
+    const limit =
+      index === lastUserIndex
+        ? MAX_LATEST_USER_MESSAGE_CHARS
+        : MAX_OLD_MESSAGE_CHARS;
+    return {
+      role: msg.role,
+      content: truncateMessageContent(msg.content, limit),
+    };
+  });
 }
 
 function parseRequestBody(raw: unknown): DefenseRequestBody | null {
@@ -393,7 +434,10 @@ async function callGroq(
             model,
             messages: groqMessages,
             temperature: action === 'evaluate' ? 0.4 : 0.7,
-            max_tokens: action === 'evaluate' ? 1536 : 768,
+            max_tokens:
+              action === 'evaluate'
+                ? MAX_EVALUATE_OUTPUT_TOKENS
+                : MAX_CHAT_OUTPUT_TOKENS,
           }),
         });
 
@@ -489,6 +533,7 @@ async function callGeminiWithFallback(
   startTime: number
 ): Promise<{ reply: string; latencyMs: number; modelUsed: string }> {
   let lastErrorMessage = 'Gagal menghubungi layanan Gemini API.';
+  let sawRateLimitError = false;
 
   for (let retry = 0; retry <= MAX_RETRIES; retry++) {
     let sawRetryableError = false;
@@ -512,7 +557,10 @@ async function callGeminiWithFallback(
             contents,
             generationConfig: {
               temperature: action === 'evaluate' ? 0.4 : 0.7,
-              maxOutputTokens: action === 'evaluate' ? 1536 : 768,
+              maxOutputTokens:
+                action === 'evaluate'
+                  ? MAX_EVALUATE_OUTPUT_TOKENS
+                  : MAX_CHAT_OUTPUT_TOKENS,
               thinkingConfig: {
                 thinkingBudget: 0,
               },
@@ -540,7 +588,9 @@ async function callGeminiWithFallback(
             `[Gemini] attempt=${retry + 1} model=${model} status=${response.status} duration=${attemptDurationMs}ms error="${errorMessage}"`
           );
 
-          if (isHighDemandError(response.status, errorMessage)) {
+          if (isRateLimitError(response.status, errorMessage)) {
+            sawRateLimitError = true;
+          } else if (isHighDemandError(response.status, errorMessage)) {
             sawRetryableError = true;
           }
           continue;
@@ -595,6 +645,10 @@ async function callGeminiWithFallback(
     }
 
     await sleep(RETRY_DELAY_MS);
+  }
+
+  if (sawRateLimitError) {
+    throw new Error(RATE_LIMIT_FRIENDLY_MESSAGE);
   }
 
   throw new Error(lastErrorMessage);
@@ -673,6 +727,7 @@ export async function POST(request: NextRequest) {
       documentContext,
       documentName,
     } = parsedBody;
+    const windowedMessages = applySlidingWindow(messages);
     const systemPrompt = buildSystemPrompt(
       mode,
       strictness,
@@ -692,7 +747,7 @@ export async function POST(request: NextRequest) {
           topic,
           action,
           systemPrompt,
-          messages
+          windowedMessages
         );
         result = await callGroq(groqApiKey, groqMessages, action, startTime);
       } catch (groqError) {
@@ -703,7 +758,12 @@ export async function POST(request: NextRequest) {
           '[DefenseAPI] Groq gagal, beralih ke fallback terakhir Gemini:',
           groqError instanceof Error ? groqError.message : groqError
         );
-        const contents = buildGeminiContents(mode, topic, action, messages);
+        const contents = buildGeminiContents(
+          mode,
+          topic,
+          action,
+          windowedMessages
+        );
         result = await callGeminiWithFallback(
           geminiApiKey,
           systemPrompt,
@@ -713,7 +773,12 @@ export async function POST(request: NextRequest) {
         );
       }
     } else {
-      const contents = buildGeminiContents(mode, topic, action, messages);
+      const contents = buildGeminiContents(
+        mode,
+        topic,
+        action,
+        windowedMessages
+      );
       result = await callGeminiWithFallback(
         geminiApiKey,
         systemPrompt,
