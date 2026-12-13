@@ -18,12 +18,14 @@ import {
   Mail,
   Menu,
   MessageSquare,
+  Mic,
   Plus,
   RotateCcw,
   Scale,
   Send,
   ShieldAlert,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   X,
@@ -179,6 +181,9 @@ export default function HomePage() {
   const [answerInput, setAnswerInput] = useState('');
   const [aiLoading, setAiLoading] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isTranscribing, setIsTranscribing] = useState(false);
   const [roomError, setRoomError] = useState<string | null>(null);
   const [lastFailedAction, setLastFailedAction] =
     useState<FailedChatAction>(null);
@@ -186,6 +191,11 @@ export default function HomePage() {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const shouldTranscribeRef = useRef(true);
 
   useEffect(() => {
     let active = true;
@@ -394,7 +404,37 @@ export default function HomePage() {
     }
   }
 
+  function stopRecordingResources(discardAudio: boolean) {
+    if (discardAudio) {
+      shouldTranscribeRef.current = false;
+    }
+    if (recordingTimerRef.current) {
+      clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+    mediaRecorderRef.current = null;
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    if (discardAudio) {
+      setIsRecording(false);
+      setRecordingSeconds(0);
+    }
+  }
+
+  useEffect(() => {
+    return () => {
+      stopRecordingResources(true);
+    };
+  }, []);
+
   async function handleLogout() {
+    stopRecordingResources(true);
     await supabase.auth.signOut();
     setActiveSession(null);
     setMessages([]);
@@ -402,6 +442,7 @@ export default function HomePage() {
   }
 
   function handleNewSimulation() {
+    stopRecordingResources(true);
     setActiveSession(null);
     setMessages([]);
     setRoomError(null);
@@ -494,6 +535,7 @@ export default function HomePage() {
   }
 
   async function handleSelectSession(sessionItem: DefenseSessionRow) {
+    stopRecordingResources(true);
     setActiveSession(sessionItem);
     setRoomError(null);
     setLastFailedAction(null);
@@ -866,10 +908,199 @@ export default function HomePage() {
     );
   }
 
+  function formatRecordingDuration(totalSeconds: number): string {
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+  }
+
+  async function transcribeVoiceBlob(audioBlob: Blob) {
+    setIsTranscribing(true);
+    setRoomError(null);
+
+    try {
+      const accessToken = await getFreshAccessToken();
+      const formData = new FormData();
+      formData.append('file', audioBlob, 'voice-note.webm');
+
+      const response = await fetch('/api/transcribe', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: formData,
+      });
+
+      const data = (await response.json()) as { text?: string; error?: string };
+      if (!response.ok || !data.text) {
+        throw new Error(
+          data.error || 'Gagal mentranskripsi rekaman suara Anda.'
+        );
+      }
+
+      const transcript = data.text.trim();
+      if (transcript) {
+        setAnswerInput((prev) =>
+          prev.trim() ? `${prev.trim()} ${transcript}` : transcript
+        );
+      }
+    } catch (err) {
+      setRoomError(
+        err instanceof Error
+          ? err.message
+          : 'Terjadi kesalahan saat mentranskripsi suara.'
+      );
+    } finally {
+      setIsTranscribing(false);
+    }
+  }
+
+  async function handleStartRecording() {
+    if (
+      !activeSession ||
+      activeSession.status !== 'ongoing' ||
+      aiLoading ||
+      evaluating ||
+      isRecording ||
+      isTranscribing
+    ) {
+      return;
+    }
+
+    setRoomError(null);
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setRoomError(
+        'Browser Anda belum mendukung perekaman suara (MediaRecorder API).'
+      );
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      mediaStreamRef.current = stream;
+
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : undefined;
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      audioChunksRef.current = [];
+      shouldTranscribeRef.current = true;
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        if (recordingTimerRef.current) {
+          clearInterval(recordingTimerRef.current);
+          recordingTimerRef.current = null;
+        }
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+          mediaStreamRef.current = null;
+        }
+        mediaRecorderRef.current = null;
+        setIsRecording(false);
+        setRecordingSeconds(0);
+
+        if (!shouldTranscribeRef.current) {
+          return;
+        }
+
+        const audioBlob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        audioChunksRef.current = [];
+
+        if (audioBlob.size <= 0) {
+          setRoomError('Rekaman suara kosong. Silakan rekam ulang.');
+          return;
+        }
+
+        void transcribeVoiceBlob(audioBlob);
+      };
+
+      recorder.start();
+      setIsRecording(true);
+      setRecordingSeconds(0);
+      recordingTimerRef.current = setInterval(() => {
+        setRecordingSeconds((prev) => prev + 1);
+      }, 1000);
+    } catch (err) {
+      stopRecordingResources(true);
+      const errName = err instanceof Error ? err.name : '';
+      if (
+        errName === 'NotAllowedError' ||
+        errName === 'PermissionDeniedError'
+      ) {
+        setRoomError(
+          'Izin mikrofon ditolak oleh browser. Aktifkan akses mikrofon pada pengaturan situs browser Anda, lalu coba lagi.'
+        );
+      } else if (
+        errName === 'NotFoundError' ||
+        errName === 'DevicesNotFoundError'
+      ) {
+        setRoomError(
+          'Perangkat mikrofon tidak ditemukan. Pastikan mikrofon sudah terhubung ke perangkat Anda.'
+        );
+      } else if (
+        errName === 'NotReadableError' ||
+        errName === 'TrackStartError'
+      ) {
+        setRoomError(
+          'Mikrofon sedang dipakai oleh aplikasi lain atau tidak dapat diakses.'
+        );
+      } else {
+        setRoomError(
+          'Gagal mengakses mikrofon. Pastikan izin audio browser telah diaktifkan.'
+        );
+      }
+    }
+  }
+
+  function handleStopRecording() {
+    if (!isRecording) {
+      return;
+    }
+    shouldTranscribeRef.current = true;
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    } else {
+      stopRecordingResources(false);
+      setIsRecording(false);
+    }
+  }
+
   function handleAnswerKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (answerInput.trim() && !aiLoading && !evaluating) {
+      if (
+        answerInput.trim() &&
+        !aiLoading &&
+        !evaluating &&
+        !isRecording &&
+        !isTranscribing
+      ) {
         void handleSendAnswer(event as unknown as React.FormEvent);
       }
     }
@@ -1815,37 +2046,117 @@ export default function HomePage() {
               onSubmit={handleSendAnswer}
               className="p-4 sm:px-6 border-t border-slate-800 bg-slate-900/80"
             >
-              <div className="max-w-4xl mx-auto flex items-end gap-3">
-                <textarea
-                  rows={2}
-                  value={answerInput}
-                  onChange={(e) => setAnswerInput(e.target.value)}
-                  onKeyDown={handleAnswerKeyDown}
-                  disabled={
-                    activeSession.status === 'completed' ||
-                    aiLoading ||
-                    evaluating
-                  }
-                  placeholder={
-                    activeSession.status === 'completed'
-                      ? 'Sesi telah selesai. Input dinonaktifkan.'
-                      : 'Tulis jawaban argumen Anda secara jelas dan terstruktur... (Enter untuk kirim, Shift+Enter baris baru)'
-                  }
-                  className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
-                />
-                <button
-                  type="submit"
-                  disabled={
-                    activeSession.status === 'completed' ||
-                    aiLoading ||
-                    evaluating ||
-                    !answerInput.trim()
-                  }
-                  className="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold text-sm transition-all flex items-center gap-2 shrink-0 shadow-md shadow-amber-500/10"
-                >
-                  <Send className="w-4 h-4" />
-                  <span className="hidden sm:inline">Kirim</span>
-                </button>
+              <div className="max-w-4xl mx-auto space-y-2.5">
+                {isRecording && (
+                  <div className="animate-chat-entry rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="relative flex h-3 w-3 shrink-0">
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
+                        <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500" />
+                      </span>
+                      <span className="text-xs sm:text-sm font-medium text-red-200 truncate">
+                        Merekam jawaban suara...
+                      </span>
+                      <span className="px-2 py-0.5 rounded-md bg-red-950/80 border border-red-500/30 text-xs font-mono text-red-200 shrink-0">
+                        {formatRecordingDuration(recordingSeconds)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleStopRecording}
+                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 active:scale-95 text-white text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 shadow-sm shadow-red-600/30"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop</span>
+                    </button>
+                  </div>
+                )}
+
+                {isTranscribing && (
+                  <div className="animate-chat-entry rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 flex items-center gap-2.5 text-xs sm:text-sm text-amber-200">
+                    <Loader2 className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
+                    <span>Mentranskripsi suara...</span>
+                  </div>
+                )}
+
+                <div className="flex items-end gap-2.5">
+                  <textarea
+                    rows={2}
+                    value={answerInput}
+                    onChange={(e) => setAnswerInput(e.target.value)}
+                    onKeyDown={handleAnswerKeyDown}
+                    disabled={
+                      activeSession.status === 'completed' ||
+                      aiLoading ||
+                      evaluating ||
+                      isRecording ||
+                      isTranscribing
+                    }
+                    placeholder={
+                      activeSession.status === 'completed'
+                        ? 'Sesi telah selesai. Input dinonaktifkan.'
+                        : isRecording
+                          ? 'Sedang merekam suara Anda... Tekan Stop setelah selesai berbicara.'
+                          : isTranscribing
+                            ? 'Mentranskripsi suara Anda ke teks...'
+                            : 'Tulis atau rekam jawaban argumen Anda... (Enter untuk kirim, Shift+Enter baris baru)'
+                    }
+                    className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={
+                      isRecording ? handleStopRecording : handleStartRecording
+                    }
+                    disabled={
+                      activeSession.status === 'completed' ||
+                      aiLoading ||
+                      evaluating ||
+                      isTranscribing
+                    }
+                    title={
+                      isRecording
+                        ? 'Hentikan rekaman'
+                        : 'Jawab dengan suara (Voice Note)'
+                    }
+                    aria-label={
+                      isRecording
+                        ? 'Hentikan rekaman suara'
+                        : 'Rekam jawaban suara'
+                    }
+                    className={`px-3.5 py-3 rounded-xl font-semibold text-sm transition-all flex items-center gap-2 shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                      isRecording
+                        ? 'bg-red-600 hover:bg-red-500 text-white animate-pulse shadow-lg shadow-red-600/30'
+                        : 'bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-amber-500/50 text-slate-200 hover:text-amber-300'
+                    }`}
+                  >
+                    {isRecording ? (
+                      <>
+                        <Square className="w-4 h-4 fill-current" />
+                        <span className="hidden sm:inline">Stop</span>
+                      </>
+                    ) : (
+                      <Mic className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={
+                      activeSession.status === 'completed' ||
+                      aiLoading ||
+                      evaluating ||
+                      isRecording ||
+                      isTranscribing ||
+                      !answerInput.trim()
+                    }
+                    className="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold text-sm transition-all flex items-center gap-2 shrink-0 shadow-md shadow-amber-500/10"
+                  >
+                    <Send className="w-4 h-4" />
+                    <span className="hidden sm:inline">Kirim</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
