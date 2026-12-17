@@ -6,12 +6,14 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import {
   AlertTriangle,
   Award,
+  BookOpen,
   Briefcase,
   CheckCircle2,
   Clock,
   FileText,
   Flame,
   GraduationCap,
+  Lightbulb,
   Loader2,
   Lock,
   LogOut,
@@ -23,7 +25,7 @@ import {
   RotateCcw,
   Scale,
   Send,
-  ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -108,38 +110,227 @@ type FailedChatAction =
   | null;
 
 const markdownComponents: Components = {
-  p: ({ children }) => <p className="mb-2.5 last:mb-0 leading-relaxed">{children}</p>,
-  strong: ({ children }) => (
-    <strong className="font-semibold text-amber-300">{children}</strong>
+  p: ({ children }) => (
+    <p className="mb-2.5 last:mb-0 leading-relaxed text-[#1E293B]">{children}</p>
   ),
-  em: ({ children }) => <em className="italic text-slate-100">{children}</em>,
+  strong: ({ children }) => (
+    <strong className="font-semibold text-[#0F172A]">{children}</strong>
+  ),
+  em: ({ children }) => <em className="italic text-[#334155]">{children}</em>,
   ul: ({ children }) => (
-    <ul className="list-disc pl-5 mb-2.5 space-y-1 last:mb-0">{children}</ul>
+    <ul className="list-disc pl-5 mb-2.5 space-y-1.5 last:mb-0 text-[#1E293B]">
+      {children}
+    </ul>
   ),
   ol: ({ children }) => (
-    <ol className="list-decimal pl-5 mb-2.5 space-y-1 last:mb-0">{children}</ol>
+    <ol className="list-decimal pl-5 mb-2.5 space-y-1.5 last:mb-0 text-[#1E293B]">
+      {children}
+    </ol>
   ),
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
   h1: ({ children }) => (
-    <h1 className="text-base font-bold text-amber-300 mb-2 mt-1">{children}</h1>
+    <h1 className="text-base font-bold text-[#0F172A] mb-2 mt-1">{children}</h1>
   ),
   h2: ({ children }) => (
-    <h2 className="text-sm font-bold text-amber-300 mb-1.5 mt-1">{children}</h2>
+    <h2 className="text-sm font-bold text-[#1D4ED8] mb-1.5 mt-1">{children}</h2>
   ),
   h3: ({ children }) => (
-    <h3 className="text-sm font-semibold text-amber-300 mb-1.5 mt-1">{children}</h3>
+    <h3 className="text-sm font-semibold text-[#0F172A] mb-1.5 mt-1">{children}</h3>
   ),
   blockquote: ({ children }) => (
-    <blockquote className="border-l-2 border-amber-500/50 pl-3 italic text-slate-300 my-2">
+    <blockquote className="border-l-2 border-[#2563EB] bg-[#EFF6FF]/60 pl-3 py-1 rounded-r-lg italic text-[#334155] my-2">
       {children}
     </blockquote>
   ),
   code: ({ children }) => (
-    <code className="bg-slate-800 px-1.5 py-0.5 rounded text-amber-200 font-mono text-xs">
+    <code className="bg-slate-100 border border-slate-200 px-1.5 py-0.5 rounded text-[#1D4ED8] font-mono text-xs">
       {children}
     </code>
   ),
 };
+
+interface ParsedEvaluationSections {
+  scoreText: string | null;
+  scoreNumber: number | null;
+  summary: string | null;
+  strengths: string | null;
+  weaknesses: string | null;
+  recommendations: string | null;
+}
+
+function parseEvaluationReport(content: string): ParsedEvaluationSections | null {
+  const headerRegex =
+    /(?:^|\n)\s*(?:#{1,3}\s*)?\*{0,2}(Skor Akhir|Ringkasan Performa|Kekuatan Jawaban|Kelemahan\s*(?:&|dan)\s*Celah Kritis|Rekomendasi Perbaikan)\*{0,2}\s*:?\*{0,2}/gi;
+
+  const matches = Array.from(content.matchAll(headerRegex));
+  if (matches.length < 2) {
+    return null;
+  }
+
+  const sections: Record<string, string> = {};
+  for (let i = 0; i < matches.length; i += 1) {
+    const current = matches[i];
+    const next = matches[i + 1];
+    const rawLabel = current[1].toLowerCase();
+    const startIdx = (current.index ?? 0) + current[0].length;
+    const endIdx = next ? next.index ?? content.length : content.length;
+    const body = content.slice(startIdx, endIdx).trim();
+
+    if (rawLabel.includes('skor')) {
+      sections.score = body;
+    } else if (rawLabel.includes('ringkasan')) {
+      sections.summary = body;
+    } else if (rawLabel.includes('kekuatan')) {
+      sections.strengths = body;
+    } else if (rawLabel.includes('kelemahan')) {
+      sections.weaknesses = body;
+    } else if (rawLabel.includes('rekomendasi')) {
+      sections.recommendations = body;
+    }
+  }
+
+  const scoreMatch = (sections.score ?? content).match(/\b(\d{1,3})\s*\/\s*100\b/);
+  const scoreNumber = scoreMatch ? Math.min(100, Math.max(0, Number(scoreMatch[1]))) : null;
+
+  return {
+    scoreText: sections.score || (scoreNumber !== null ? `${scoreNumber}/100` : null),
+    scoreNumber,
+    summary: sections.summary ?? null,
+    strengths: sections.strengths ?? null,
+    weaknesses: sections.weaknesses ?? null,
+    recommendations: sections.recommendations ?? null,
+  };
+}
+
+function EvaluationReportCard({
+  report,
+  fallbackScore,
+}: {
+  report: ParsedEvaluationSections;
+  fallbackScore: number | null;
+}) {
+  const effectiveScore = report.scoreNumber ?? fallbackScore;
+  const scoreTone =
+    effectiveScore !== null && effectiveScore < 60
+      ? {
+          badge: 'bg-[#FFFBEB] border-[#FDE68A] text-[#B45309]',
+          banner: 'from-[#ECFDF5] via-white to-[#EFF6FF]',
+          scorePill: 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]',
+        }
+      : effectiveScore !== null && effectiveScore < 75
+        ? {
+            badge: 'bg-[#EFF6FF] border-[#BFDBFE] text-[#1D4ED8]',
+            banner: 'from-[#ECFDF5] via-white to-[#EFF6FF]',
+            scorePill: 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]',
+          }
+        : {
+            badge: 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]',
+            banner: 'from-[#ECFDF5] via-white to-[#EFF6FF]',
+            scorePill: 'bg-[#ECFDF5] text-[#065F46] border-[#A7F3D0]',
+          };
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+      {/* Header Rapor Akademik */}
+      <div
+        className={`px-5 py-4 bg-gradient-to-r ${scoreTone.banner} border-b border-slate-200 flex flex-wrap items-center justify-between gap-3`}
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] flex items-center justify-center text-[#065F46] shrink-0">
+            <Award className="w-5 h-5" />
+          </div>
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#065F46]">
+              Laporan Evaluasi Akhir
+            </p>
+            <h3 className="text-sm sm:text-base font-bold text-[#0F172A]">
+              Hasil Penilaian Penguji
+            </h3>
+          </div>
+        </div>
+
+        <div
+          className={`inline-flex items-baseline gap-1.5 px-3.5 py-1.5 rounded-xl border font-bold ${scoreTone.scorePill}`}
+        >
+          <span className="text-xs font-semibold uppercase tracking-wide opacity-80">
+            Skor Akhir
+          </span>
+          <span className="text-xl leading-none">
+            {effectiveScore !== null ? effectiveScore : '-'}
+          </span>
+          <span className="text-xs font-semibold opacity-75">/100</span>
+        </div>
+      </div>
+
+      {/* Bagian Isi Evaluasi */}
+      <div className="p-5 space-y-4">
+        {report.summary && (
+          <section className="rounded-xl bg-[#F8FAFC] border border-slate-200 p-4">
+            <div className="flex items-center gap-2 mb-2 text-[#1D4ED8]">
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <h4 className="text-xs font-bold uppercase tracking-wider text-[#0F172A]">
+                Ringkasan Performa
+              </h4>
+            </div>
+            <div className="text-sm leading-relaxed text-[#1E293B] break-words">
+              <ReactMarkdown components={markdownComponents}>
+                {report.summary}
+              </ReactMarkdown>
+            </div>
+          </section>
+        )}
+
+        {report.strengths && (
+          <section className="rounded-xl bg-[#ECFDF5]/70 border border-[#A7F3D0] p-4">
+            <div className="flex items-center gap-2 mb-2 text-[#065F46]">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <h4 className="text-xs font-bold uppercase tracking-wider">
+                Kekuatan Jawaban
+              </h4>
+            </div>
+            <div className="text-sm leading-relaxed text-[#0F172A] break-words">
+              <ReactMarkdown components={markdownComponents}>
+                {report.strengths}
+              </ReactMarkdown>
+            </div>
+          </section>
+        )}
+
+        {report.weaknesses && (
+          <section className="rounded-xl bg-[#FFFBEB]/85 border border-[#FDE68A] p-4">
+            <div className="flex items-center gap-2 mb-2 text-[#B45309]">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <h4 className="text-xs font-bold uppercase tracking-wider">
+                Kelemahan &amp; Celah Kritis
+              </h4>
+            </div>
+            <div className="text-sm leading-relaxed text-[#0F172A] break-words">
+              <ReactMarkdown components={markdownComponents}>
+                {report.weaknesses}
+              </ReactMarkdown>
+            </div>
+          </section>
+        )}
+
+        {report.recommendations && (
+          <section className="rounded-xl bg-[#EFF6FF]/75 border border-[#BFDBFE] p-4">
+            <div className="flex items-center gap-2 mb-2 text-[#1D4ED8]">
+              <Lightbulb className="w-4 h-4 shrink-0" />
+              <h4 className="text-xs font-bold uppercase tracking-wider">
+                Rekomendasi Perbaikan
+              </h4>
+            </div>
+            <div className="text-sm leading-relaxed text-[#0F172A] break-words">
+              <ReactMarkdown components={markdownComponents}>
+                {report.recommendations}
+              </ReactMarkdown>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function HomePage() {
   // Auth state
@@ -1221,10 +1412,13 @@ export default function HomePage() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3 text-slate-400">
-          <Loader2 className="w-8 h-8 animate-spin text-amber-500" />
-          <p className="text-sm tracking-wide">Mempersiapkan Ruang Penguji...</p>
+      <div className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex items-center justify-center relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(37,99,235,0.06),transparent_45%),radial-gradient(circle_at_bottom_right,rgba(79,70,229,0.05),transparent_40%)]" />
+        <div className="flex flex-col items-center gap-3 text-[#475569] relative z-10">
+          <Loader2 className="w-8 h-8 animate-spin text-[#2563EB]" />
+          <p className="text-sm font-medium tracking-wide">
+            Mempersiapkan Ruang Penguji...
+          </p>
         </div>
       </div>
     );
@@ -1233,34 +1427,34 @@ export default function HomePage() {
   // Kondisi 1: Belum Login
   if (!authSession) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center px-4 py-10 relative overflow-hidden">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(245,158,11,0.08),transparent_45%),radial-gradient(circle_at_bottom_right,rgba(239,68,68,0.07),transparent_40%)]" />
+      <main className="min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col items-center justify-center px-4 py-10 relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(37,99,235,0.08),transparent_48%),radial-gradient(circle_at_bottom_right,rgba(79,70,229,0.07),transparent_42%)]" />
 
         <div className="w-full max-w-md relative z-10">
           <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-slate-900 border border-amber-500/30 shadow-lg shadow-amber-500/10 mb-4">
-              <ShieldAlert className="w-7 h-7 text-amber-500" />
+            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-600/25 mb-4">
+              <ShieldCheck className="w-7 h-7" />
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">
+            <h1 className="text-2xl font-bold tracking-tight text-[#0F172A]">
               Mock Defense Bot
             </h1>
-            <p className="text-sm text-slate-400 mt-1.5">
+            <p className="text-sm text-[#475569] mt-1.5">
               AI Penguji Sidang Proposal/Skripsi &amp; Wawancara Kerja
             </p>
           </div>
 
           {!isSupabaseConfigured && (
-            <div className="mb-4 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200 flex items-start gap-2.5">
-              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <div className="mb-4 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs text-[#B45309] flex items-start gap-2.5 shadow-xs">
+              <AlertTriangle className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
               <span>
-                Konfigurasi Supabase di <code>.env.local</code> belum diisi.
+                Konfigurasi Supabase di <code className="font-mono font-semibold">.env.local</code> belum diisi.
                 Lengkapi URL dan Anon Key untuk mengaktifkan autentikasi.
               </span>
             </div>
           )}
 
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl shadow-2xl p-6 backdrop-blur">
-            <div className="grid grid-cols-2 gap-1.5 p-1 bg-slate-950 rounded-xl border border-slate-800 mb-6">
+          <div className="bg-white border border-slate-200 rounded-2xl shadow-xl shadow-slate-200/70 p-6 sm:p-7">
+            <div className="grid grid-cols-2 gap-1.5 p-1 bg-[#F1F5F9] rounded-xl border border-slate-200/80 mb-6">
               <button
                 type="button"
                 onClick={() => {
@@ -1268,10 +1462,10 @@ export default function HomePage() {
                   setAuthError(null);
                   setAuthSuccess(null);
                 }}
-                className={`py-2 text-sm font-medium rounded-lg transition-colors ${
+                className={`py-2 text-sm rounded-lg transition-all ${
                   authTab === 'login'
-                    ? 'bg-amber-500 text-slate-950 font-semibold shadow'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-white text-[#2563EB] font-semibold shadow-sm border border-slate-200/80'
+                    : 'text-[#64748B] hover:text-[#0F172A] font-medium'
                 }`}
               >
                 Masuk
@@ -1283,10 +1477,10 @@ export default function HomePage() {
                   setAuthError(null);
                   setAuthSuccess(null);
                 }}
-                className={`py-2 text-sm font-medium rounded-lg transition-colors ${
+                className={`py-2 text-sm rounded-lg transition-all ${
                   authTab === 'register'
-                    ? 'bg-amber-500 text-slate-950 font-semibold shadow'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-white text-[#2563EB] font-semibold shadow-sm border border-slate-200/80'
+                    : 'text-[#64748B] hover:text-[#0F172A] font-medium'
                 }`}
               >
                 Daftar Akun
@@ -1294,15 +1488,15 @@ export default function HomePage() {
             </div>
 
             {authError && (
-              <div className="mb-4 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-sm text-red-300 flex items-start gap-2">
-                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <div className="mb-4 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2.5 text-sm text-[#BE123C] flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
                 <span>{authError}</span>
               </div>
             )}
 
             {authSuccess && (
-              <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-2.5 text-sm text-emerald-300 flex items-start gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+              <div className="mb-4 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-3.5 py-2.5 text-sm text-[#065F46] flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" />
                 <span>{authSuccess}</span>
               </div>
             )}
@@ -1311,12 +1505,12 @@ export default function HomePage() {
               <div>
                 <label
                   htmlFor="auth-email"
-                  className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#475569] mb-1.5"
                 >
                   Email
                 </label>
                 <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     id="auth-email"
                     type="email"
@@ -1324,7 +1518,7 @@ export default function HomePage() {
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="nama@kampus.ac.id"
                     autoComplete="email"
-                    className="w-full rounded-xl bg-slate-950 border border-slate-800 pl-10 pr-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500 transition-colors"
+                    className="w-full rounded-xl bg-white border border-[#CBD5E1] pl-10 pr-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-4 focus:ring-blue-600/10 transition-all"
                   />
                 </div>
               </div>
@@ -1332,12 +1526,12 @@ export default function HomePage() {
               <div>
                 <label
                   htmlFor="auth-password"
-                  className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-1.5"
+                  className="block text-xs font-semibold uppercase tracking-wider text-[#475569] mb-1.5"
                 >
                   Password
                 </label>
                 <div className="relative">
-                  <Lock className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     id="auth-password"
                     type="password"
@@ -1347,7 +1541,7 @@ export default function HomePage() {
                     autoComplete={
                       authTab === 'login' ? 'current-password' : 'new-password'
                     }
-                    className="w-full rounded-xl bg-slate-950 border border-slate-800 pl-10 pr-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500 transition-colors"
+                    className="w-full rounded-xl bg-white border border-[#CBD5E1] pl-10 pr-3.5 py-2.5 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-4 focus:ring-blue-600/10 transition-all"
                   />
                 </div>
               </div>
@@ -1355,7 +1549,7 @@ export default function HomePage() {
               <button
                 type="submit"
                 disabled={authSubmitting}
-                className="w-full py-2.5 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed text-slate-950 font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-500/15"
+                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-md shadow-blue-600/20"
               >
                 {authSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
                 {authTab === 'login' ? 'Masuk ke Ruang Simulasi' : 'Buat Akun'}
@@ -1369,37 +1563,37 @@ export default function HomePage() {
 
   // Kondisi 2: Sudah Login - Layout 2 Kolom Responsif
   return (
-    <div className="h-screen bg-slate-950 text-slate-100 flex overflow-hidden">
+    <div className="h-screen bg-[#F8FAFC] text-[#0F172A] flex overflow-hidden relative">
       {/* Mobile Sidebar Overlay */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-xs lg:hidden"
+          className="fixed inset-0 z-30 bg-slate-900/35 backdrop-blur-xs lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
       {/* Sidebar Kiri */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-72 bg-slate-900 border-r border-slate-800 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 w-72 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 shadow-sm lg:shadow-none ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+        <div className="p-4 border-b border-slate-200 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center">
-              <ShieldAlert className="w-4 h-4 text-amber-500" />
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center shadow-sm shadow-blue-600/20">
+              <ShieldCheck className="w-5 h-5 text-white" />
             </div>
             <div>
-              <h1 className="text-sm font-bold text-white leading-tight">
+              <h1 className="text-sm font-bold text-[#0F172A] leading-tight">
                 Mock Defense Bot
               </h1>
-              <p className="text-[11px] text-slate-400">Ruang Ujian AI</p>
+              <p className="text-[11px] text-[#64748B]">Ruang Ujian AI</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="lg:hidden p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+            className="lg:hidden p-1.5 rounded-lg text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100 transition-colors"
             aria-label="Tutup menu"
           >
             <X className="w-4 h-4" />
@@ -1410,7 +1604,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={handleNewSimulation}
-            className="w-full py-2.5 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-md shadow-amber-500/10 hover:shadow-amber-500/25"
+            className="w-full py-2.5 px-3.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-95 text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-sm shadow-blue-600/20 hover:shadow-md hover:shadow-blue-600/25"
           >
             <Plus className="w-4 h-4" />
             <span>Simulasi Baru</span>
@@ -1418,20 +1612,22 @@ export default function HomePage() {
         </div>
 
         <div className="px-4 py-1.5 flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
             Riwayat Sesi
           </span>
-          <span className="text-[11px] text-slate-500">{sessions.length}</span>
+          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded-md bg-slate-100 text-[#475569]">
+            {sessions.length}
+          </span>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-1.5">
+        <div className="flex-1 overflow-y-auto px-3 pb-3 space-y-2">
           {sessionsLoading ? (
-            <div className="py-8 flex items-center justify-center text-slate-500 text-xs gap-2">
-              <Loader2 className="w-4 h-4 animate-spin text-amber-500" />
+            <div className="py-8 flex items-center justify-center text-[#64748B] text-xs gap-2">
+              <Loader2 className="w-4 h-4 animate-spin text-[#2563EB]" />
               <span>Memuat riwayat...</span>
             </div>
           ) : sessions.length === 0 ? (
-            <div className="py-8 px-3 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl mt-1">
+            <div className="py-8 px-3 text-center text-xs text-[#64748B] border border-dashed border-slate-200 rounded-xl mt-1 bg-[#F8FAFC]">
               Belum ada riwayat simulasi. Mulai sesi pertama Anda.
             </div>
           ) : (
@@ -1449,14 +1645,18 @@ export default function HomePage() {
                       void handleSelectSession(item);
                     }
                   }}
-                  className={`group rounded-xl p-3 border cursor-pointer transition-all duration-200 hover:scale-[1.015] active:scale-[0.99] ${
+                  className={`group rounded-xl p-3 border cursor-pointer transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] ${
                     isSelected
-                      ? 'bg-slate-800/90 border-amber-500/60 shadow-md shadow-amber-500/10'
-                      : 'bg-slate-950/40 border-slate-800/70 hover:bg-slate-800/60 hover:border-amber-500/40 hover:shadow-md hover:shadow-amber-500/5'
+                      ? 'bg-[#EFF6FF] border-blue-200 border-l-4 border-l-[#2563EB] shadow-xs'
+                      : 'bg-white border-slate-200/90 hover:bg-slate-50 hover:border-blue-300 hover:shadow-xs'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
-                    <p className="text-xs font-medium text-slate-100 line-clamp-2 leading-relaxed">
+                    <p
+                      className={`text-xs font-medium line-clamp-2 leading-relaxed ${
+                        isSelected ? 'text-[#0F172A]' : 'text-[#1E293B]'
+                      }`}
+                    >
                       {item.topic}
                     </p>
                     <button
@@ -1465,7 +1665,7 @@ export default function HomePage() {
                       disabled={deletingSessionId === item.id}
                       title="Hapus sesi"
                       aria-label={`Hapus sesi ${item.topic}`}
-                      className="p-1 rounded-md text-slate-500 hover:text-red-400 hover:bg-red-500/10 transition-colors shrink-0"
+                      className="p-1 rounded-md text-slate-400 hover:text-[#E11D48] hover:bg-[#FFF1F2] transition-colors shrink-0"
                     >
                       {deletingSessionId === item.id ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1477,27 +1677,27 @@ export default function HomePage() {
 
                   <div className="mt-2 flex flex-wrap items-center gap-1.5">
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
                         item.mode === 'sidang'
-                          ? 'bg-amber-500/10 text-amber-300 border-amber-500/25'
-                          : 'bg-sky-500/10 text-sky-300 border-sky-500/25'
+                          ? 'bg-blue-50 text-blue-700 border-blue-200'
+                          : 'bg-indigo-50 text-indigo-700 border-indigo-200'
                       }`}
                     >
-                      {item.mode === 'sidang' ? 'Sidang' : 'Wawancara'}
+                      {item.mode === 'sidang' ? 'Sidang' : 'HRD'}
                     </span>
 
                     <span
-                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-medium border ${
+                      className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold border ${
                         item.strictness === 'killer'
-                          ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                          : 'bg-slate-800 text-slate-300 border-slate-700'
+                          ? 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]'
+                          : 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
                       }`}
                     >
                       {item.strictness === 'killer' ? 'Killer' : 'Kritis'}
                     </span>
 
                     {item.status === 'completed' && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#ECFDF5] text-[#065F46] border border-[#A7F3D0]">
                         {item.final_score !== null
                           ? `${item.final_score}/100`
                           : 'Selesai'}
@@ -1507,9 +1707,9 @@ export default function HomePage() {
                     {item.document_name && (
                       <span
                         title={item.document_name}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-800/90 text-slate-300 border border-slate-700"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 text-[#475569] border border-slate-200"
                       >
-                        <FileText className="w-2.5 h-2.5 text-amber-400" />
+                        <FileText className="w-2.5 h-2.5 text-[#2563EB]" />
                         Dokumen
                       </span>
                     )}
@@ -1521,14 +1721,14 @@ export default function HomePage() {
         </div>
 
         {/* Footer Sidebar: User Info & Logout */}
-        <div className="p-3.5 border-t border-slate-800 bg-slate-900/95">
+        <div className="p-3.5 border-t border-slate-200 bg-[#F8FAFC]">
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="text-[10px] uppercase tracking-wider text-slate-500">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-[#64748B]">
                 Peserta Aktif
               </p>
               <p
-                className="text-xs font-medium text-slate-200 truncate"
+                className="text-xs font-medium text-[#0F172A] truncate"
                 title={authSession.user.email ?? ''}
               >
                 {authSession.user.email}
@@ -1538,7 +1738,7 @@ export default function HomePage() {
               type="button"
               onClick={handleLogout}
               title="Keluar"
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-red-500/15 hover:text-red-300 active:scale-95 border border-slate-700 hover:border-red-500/30 text-slate-300 text-xs font-medium transition-all flex items-center gap-1.5 shrink-0"
+              className="px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#FFF1F2] hover:text-[#BE123C] active:scale-95 border border-slate-200 hover:border-[#FECDD3] text-[#475569] text-xs font-medium transition-all flex items-center gap-1.5 shrink-0 shadow-2xs"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Logout</span>
@@ -1548,22 +1748,24 @@ export default function HomePage() {
       </aside>
 
       {/* Area Utama */}
-      <main className="flex-1 flex flex-col min-w-0 h-full bg-slate-950">
+      <main className="flex-1 flex flex-col min-w-0 h-full bg-[#F8FAFC] relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(37,99,235,0.05),transparent_48%),radial-gradient(circle_at_bottom_left,rgba(79,70,229,0.04),transparent_45%)]" />
+
         {/* Top bar mobile */}
-        <div className="lg:hidden px-4 py-3 border-b border-slate-800 bg-slate-900/80 flex items-center justify-between">
+        <div className="lg:hidden relative z-10 px-4 py-3 border-b border-slate-200 bg-white flex items-center justify-between shadow-2xs">
           <button
             type="button"
             onClick={() => setSidebarOpen(true)}
-            className="p-1.5 rounded-lg text-slate-300 hover:bg-slate-800 flex items-center gap-2 text-sm"
+            className="p-1.5 rounded-lg text-[#0F172A] hover:bg-slate-100 flex items-center gap-2 text-sm transition-colors"
           >
-            <Menu className="w-5 h-5 text-amber-500" />
+            <Menu className="w-5 h-5 text-[#2563EB]" />
             <span className="font-semibold">Mock Defense Bot</span>
           </button>
           {activeSession && (
             <button
               type="button"
               onClick={handleNewSimulation}
-              className="text-xs px-2.5 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-semibold"
+              className="text-xs px-3 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-semibold shadow-xs"
             >
               + Baru
             </button>
@@ -1572,25 +1774,25 @@ export default function HomePage() {
 
         {/* Halaman Setup Simulasi Baru */}
         {!activeSession ? (
-          <div className="flex-1 overflow-y-auto px-4 py-8 sm:px-8">
+          <div className="flex-1 overflow-y-auto px-4 py-8 sm:px-8 relative z-10">
             <div className="max-w-3xl mx-auto">
               <div className="mb-8">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-amber-500/10 border border-amber-500/25 text-amber-400 text-xs font-medium mb-3">
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#EFF6FF] border border-blue-200 text-[#2563EB] text-xs font-semibold mb-3 shadow-2xs">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>Simulasi Ruang Ujian</span>
+                  <span>Simulasi Ruang Ujian Akademik</span>
                 </div>
-                <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+                <h2 className="text-2xl sm:text-3xl font-bold text-[#0F172A] tracking-tight">
                   Siapkan Sesi Uji Mental &amp; Argumen Anda
                 </h2>
-                <p className="text-sm text-slate-400 mt-1.5">
-                  Pilih peran penguji, tentukan tingkat tekanan, dan masukkan
+                <p className="text-sm text-[#475569] mt-1.5 leading-relaxed">
+                  Pilih peran penguji, tentukan tingkat ketegasan, dan masukkan
                   topik sidang atau posisi kerja yang akan diuji.
                 </p>
               </div>
 
               {setupError && (
-                <div className="mb-6 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-sm text-red-300 flex items-start gap-2.5">
-                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <div className="mb-6 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-3 text-sm text-[#BE123C] flex items-start gap-2.5 shadow-2xs">
+                  <AlertTriangle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
                   <span>{setupError}</span>
                 </div>
               )}
@@ -1598,34 +1800,34 @@ export default function HomePage() {
               <form onSubmit={handleStartSimulation} className="space-y-6">
                 {/* Pilihan Mode */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#475569] mb-3">
                     1. Pilih Mode Penguji
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <button
                       type="button"
                       onClick={() => setMode('sidang')}
-                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] ${
+                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] ${
                         mode === 'sidang'
-                          ? 'bg-amber-500/10 border-amber-500 shadow-lg shadow-amber-500/15'
-                          : 'bg-slate-900 border-slate-800 hover:border-amber-500/40 hover:shadow-lg hover:shadow-amber-500/5'
+                          ? 'bg-[#EFF6FF] border-[#2563EB] ring-1 ring-[#2563EB]/20 shadow-md shadow-blue-600/10'
+                          : 'bg-white border-slate-200 hover:border-blue-300 shadow-xs hover:shadow-md'
                       }`}
                     >
                       <div className="flex items-center gap-3 mb-2">
                         <div
-                          className={`p-2 rounded-xl ${
+                          className={`p-2 rounded-xl transition-colors ${
                             mode === 'sidang'
-                              ? 'bg-amber-500 text-slate-950'
-                              : 'bg-slate-800 text-slate-300'
+                              ? 'bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-xs'
+                              : 'bg-slate-100 text-[#475569]'
                           }`}
                         >
                           <GraduationCap className="w-5 h-5" />
                         </div>
-                        <span className="font-semibold text-white text-sm">
+                        <span className="font-semibold text-[#0F172A] text-sm">
                           Dosen Penguji Sidang
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400 leading-relaxed">
+                      <p className="text-xs text-[#475569] leading-relaxed">
                         Menguji ketajaman rumusan masalah, urgensi riset,
                         metodologi, dan validitas data proposal atau skripsi.
                       </p>
@@ -1634,27 +1836,27 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => setMode('wawancara')}
-                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] ${
+                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] ${
                         mode === 'wawancara'
-                          ? 'bg-amber-500/10 border-amber-500 shadow-lg shadow-amber-500/15'
-                          : 'bg-slate-900 border-slate-800 hover:border-amber-500/40 hover:shadow-lg hover:shadow-amber-500/5'
+                          ? 'bg-[#EFF6FF] border-[#2563EB] ring-1 ring-[#2563EB]/20 shadow-md shadow-blue-600/10'
+                          : 'bg-white border-slate-200 hover:border-blue-300 shadow-xs hover:shadow-md'
                       }`}
                     >
                       <div className="flex items-center gap-3 mb-2">
                         <div
-                          className={`p-2 rounded-xl ${
+                          className={`p-2 rounded-xl transition-colors ${
                             mode === 'wawancara'
-                              ? 'bg-amber-500 text-slate-950'
-                              : 'bg-slate-800 text-slate-300'
+                              ? 'bg-gradient-to-br from-blue-600 to-indigo-600 text-white shadow-xs'
+                              : 'bg-slate-100 text-[#475569]'
                           }`}
                         >
                           <Briefcase className="w-5 h-5" />
                         </div>
-                        <span className="font-semibold text-white text-sm">
+                        <span className="font-semibold text-[#0F172A] text-sm">
                           HRD Wawancara Kerja
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400 leading-relaxed">
+                      <p className="text-xs text-[#475569] leading-relaxed">
                         Menguji studi kasus teknis, pengambilan keputusan, dan
                         pembuktian pengalaman dengan metode STAR.
                       </p>
@@ -1664,32 +1866,34 @@ export default function HomePage() {
 
                 {/* Pilihan Level Penguji */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-3">
+                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#475569] mb-3">
                     2. Pilih Level Ketegasan Penguji
                   </label>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                     <button
                       type="button"
                       onClick={() => setStrictness('kritis')}
-                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] ${
+                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] ${
                         strictness === 'kritis'
-                          ? 'bg-amber-500/10 border-amber-500 shadow-lg shadow-amber-500/15'
-                          : 'bg-slate-900 border-slate-800 hover:border-amber-500/40 hover:shadow-lg hover:shadow-amber-500/5'
+                          ? 'bg-[#EFF6FF] border-[#2563EB] ring-1 ring-[#2563EB]/20 shadow-md shadow-blue-600/10'
+                          : 'bg-white border-slate-200 hover:border-blue-300 shadow-xs hover:shadow-md'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 mb-1.5">
-                        <Scale
-                          className={`w-4 h-4 ${
+                        <div
+                          className={`p-1.5 rounded-lg ${
                             strictness === 'kritis'
-                              ? 'text-amber-400'
-                              : 'text-slate-400'
+                              ? 'bg-gradient-to-br from-blue-600 to-indigo-600 text-white'
+                              : 'bg-slate-100 text-[#475569]'
                           }`}
-                        />
-                        <span className="font-semibold text-sm text-white">
+                        >
+                          <Scale className="w-4 h-4" />
+                        </div>
+                        <span className="font-semibold text-sm text-[#0F172A]">
                           Kritis Standar
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-[#475569] leading-relaxed">
                         Objektif, skeptis, terstruktur, dan fokus mencari celah
                         argumen secara formal.
                       </p>
@@ -1698,25 +1902,27 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => setStrictness('killer')}
-                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] ${
+                      className={`text-left p-4 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] ${
                         strictness === 'killer'
-                          ? 'bg-red-500/10 border-red-500 shadow-lg shadow-red-500/15'
-                          : 'bg-slate-900 border-slate-800 hover:border-red-500/40 hover:shadow-lg hover:shadow-red-500/5'
+                          ? 'bg-[#FFF1F2] border-[#E11D48] ring-1 ring-[#E11D48]/15 shadow-md shadow-rose-600/10'
+                          : 'bg-white border-slate-200 hover:border-[#FECDD3] shadow-xs hover:shadow-md'
                       }`}
                     >
                       <div className="flex items-center gap-2.5 mb-1.5">
-                        <Flame
-                          className={`w-4 h-4 ${
+                        <div
+                          className={`p-1.5 rounded-lg ${
                             strictness === 'killer'
-                              ? 'text-red-400'
-                              : 'text-slate-400'
+                              ? 'bg-[#E11D48] text-white'
+                              : 'bg-slate-100 text-[#475569]'
                           }`}
-                        />
-                        <span className="font-semibold text-sm text-white">
+                        >
+                          <Flame className="w-4 h-4" />
+                        </div>
+                        <span className="font-semibold text-sm text-[#0F172A]">
                           Mode Killer
                         </span>
                       </div>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-[#475569] leading-relaxed">
                         Singkat, menekan, tanpa basa-basi, dan langsung memotong
                         jawaban normatif yang bertele-tele.
                       </p>
@@ -1729,11 +1935,11 @@ export default function HomePage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <label
                       htmlFor="topic-input"
-                      className="text-xs font-semibold uppercase tracking-wider text-slate-400"
+                      className="text-xs font-semibold uppercase tracking-wider text-[#475569]"
                     >
                       3. Judul Proposal / Skripsi atau Posisi Kerja
                     </label>
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] font-medium text-[#64748B]">
                       Contoh Cepat:
                     </span>
                   </div>
@@ -1748,7 +1954,7 @@ export default function HomePage() {
                           setTopic(example.topic);
                           setSetupError(null);
                         }}
-                        className="text-xs px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 active:scale-95 border border-slate-700 hover:border-amber-500/50 text-slate-300 hover:text-amber-300 transition-all"
+                        className="text-xs font-medium px-3 py-1.5 rounded-full bg-white hover:bg-[#EFF6FF] active:scale-95 border border-slate-200 hover:border-blue-300 text-[#475569] hover:text-[#2563EB] shadow-2xs transition-all"
                       >
                         {example.label}
                       </button>
@@ -1765,7 +1971,7 @@ export default function HomePage() {
                         ? 'Contoh: Implementasi Machine Learning untuk Deteksi Anomali Transaksi pada Sistem Informasi Keuangan...'
                         : 'Contoh: Backend Engineer (Node.js & PostgreSQL) — Fokus Arsitektur API, Keamanan, dan Skalabilitas...'
                     }
-                    className="w-full rounded-2xl bg-slate-900 border border-slate-800 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500 transition-colors resize-none"
+                    className="w-full rounded-2xl bg-white border border-[#CBD5E1] px-4 py-3 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-4 focus:ring-blue-600/10 shadow-2xs transition-all resize-none"
                   />
                 </div>
 
@@ -1774,11 +1980,11 @@ export default function HomePage() {
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                     <label
                       htmlFor="document-upload"
-                      className="text-xs font-semibold uppercase tracking-wider text-slate-400"
+                      className="text-xs font-semibold uppercase tracking-wider text-[#475569]"
                     >
                       4. Unggah Dokumen Proposal / CV (Opsional)
                     </label>
-                    <span className="text-[11px] text-slate-500">
+                    <span className="text-[11px] text-[#64748B]">
                       PDF, DOCX, atau TXT • Maks. 5MB
                     </span>
                   </div>
@@ -1796,41 +2002,41 @@ export default function HomePage() {
                   {!uploadedDoc ? (
                     <label
                       htmlFor="document-upload"
-                      className={`relative overflow-hidden flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-dashed px-4 py-6 text-center transition-all duration-200 ${
+                      className={`group relative overflow-hidden flex flex-col items-center justify-center gap-2.5 rounded-2xl border-2 border-dashed px-4 py-6 text-center transition-all duration-200 shadow-2xs ${
                         docUploading
-                          ? 'border-amber-500/60 bg-slate-900/95 shadow-lg shadow-amber-500/10 cursor-wait'
-                          : 'border-slate-700 bg-slate-900/70 hover:border-amber-500/60 hover:bg-slate-900 hover:shadow-md hover:shadow-amber-500/5 cursor-pointer'
+                          ? 'border-[#2563EB] bg-[#EFF6FF] shadow-md shadow-blue-600/10 cursor-wait'
+                          : 'border-slate-300 bg-white hover:border-[#2563EB] hover:bg-[#EFF6FF]/50 hover:shadow-sm cursor-pointer'
                       }`}
                     >
                       {docUploading ? (
                         <div className="flex flex-col items-center gap-3 w-full max-w-xs">
-                          <div className="relative w-14 h-16 rounded-xl bg-slate-950 border border-amber-500/40 flex items-center justify-center overflow-hidden shadow-inner">
-                            <FileText className="w-7 h-7 text-amber-400/80" />
-                            <div className="absolute inset-x-1 h-0.5 bg-gradient-to-r from-transparent via-amber-400 to-transparent shadow-[0_0_12px_rgba(245,158,11,0.95)] animate-scan-beam" />
+                          <div className="relative w-14 h-16 rounded-xl bg-white border border-blue-200 flex items-center justify-center overflow-hidden shadow-xs">
+                            <FileText className="w-7 h-7 text-[#2563EB]" />
+                            <div className="absolute inset-x-1 h-0.5 bg-gradient-to-r from-transparent via-blue-600 to-transparent shadow-[0_0_12px_rgba(37,99,235,0.75)] animate-scan-beam" />
                           </div>
                           <div className="space-y-1">
-                            <p className="text-xs sm:text-sm font-semibold text-amber-300 transition-opacity duration-300">
+                            <p className="text-xs sm:text-sm font-semibold text-[#1D4ED8] transition-opacity duration-300">
                               {scanPhase === 'reading'
                                 ? 'Membaca struktur file...'
                                 : 'Mengekstrak isi dokumen...'}
                             </p>
-                            <div className="flex items-center justify-center gap-2 text-[11px] text-slate-400">
+                            <div className="flex items-center justify-center gap-2 text-[11px] text-[#64748B]">
                               <span
                                 className={`inline-flex items-center gap-1 ${
                                   scanPhase === 'reading'
-                                    ? 'text-amber-300 font-medium'
-                                    : 'text-emerald-400'
+                                    ? 'text-[#2563EB] font-semibold'
+                                    : 'text-[#065F46] font-medium'
                                 }`}
                               >
                                 <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
                                 Struktur
                               </span>
-                              <span className="text-slate-600">→</span>
+                              <span className="text-slate-400">→</span>
                               <span
                                 className={`inline-flex items-center gap-1 ${
                                   scanPhase === 'extracting'
-                                    ? 'text-amber-300 font-medium'
-                                    : 'text-slate-500'
+                                    ? 'text-[#2563EB] font-semibold'
+                                    : 'text-slate-400'
                                 }`}
                               >
                                 <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
@@ -1841,14 +2047,14 @@ export default function HomePage() {
                         </div>
                       ) : (
                         <>
-                          <div className="p-2.5 rounded-xl bg-slate-800 text-amber-400 transition-transform duration-200 group-hover:scale-105">
+                          <div className="p-2.5 rounded-xl bg-[#EFF6FF] text-[#2563EB] border border-blue-100 transition-transform duration-200 group-hover:scale-105">
                             <Upload className="w-5 h-5" />
                           </div>
                           <div>
-                            <p className="text-xs sm:text-sm font-medium text-slate-200">
+                            <p className="text-xs sm:text-sm font-semibold text-[#0F172A]">
                               Klik untuk memilih file proposal skripsi atau CV
                             </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
+                            <p className="text-[11px] text-[#64748B] mt-0.5">
                               AI Penguji akan menggali pertanyaan spesifik dari
                               isi dokumen Anda (maks. 18.000 karakter)
                             </p>
@@ -1857,21 +2063,21 @@ export default function HomePage() {
                       )}
                     </label>
                   ) : (
-                    <div className="animate-chat-entry rounded-2xl border border-emerald-500/45 bg-emerald-500/10 px-4 py-3.5 flex items-center justify-between gap-3 shadow-md shadow-emerald-500/10">
+                    <div className="animate-chat-entry rounded-2xl border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3.5 flex items-center justify-between gap-3 shadow-xs">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="p-2 rounded-xl bg-emerald-500/20 text-emerald-300 shrink-0 animate-check-pop">
+                        <div className="p-2 rounded-xl bg-white border border-[#A7F3D0] text-[#059669] shrink-0 animate-check-pop">
                           <CheckCircle2 className="w-5 h-5" />
                         </div>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
-                            <p className="text-xs sm:text-sm font-semibold text-emerald-200 truncate">
+                            <p className="text-xs sm:text-sm font-semibold text-[#065F46] truncate">
                               {uploadedDoc.documentName}
                             </p>
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 animate-check-pop">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-white text-[#065F46] border border-[#A7F3D0] animate-check-pop">
                               Siap Dianalisis
                             </span>
                           </div>
-                          <p className="text-[11px] text-emerald-300/85 mt-0.5">
+                          <p className="text-[11px] text-[#047857] mt-0.5">
                             {uploadedDoc.charCount.toLocaleString('id-ID')}{' '}
                             karakter •{' '}
                             {uploadedDoc.documentContext
@@ -1892,7 +2098,7 @@ export default function HomePage() {
                         disabled={startingSimulation}
                         title="Hapus dokumen"
                         aria-label="Hapus dokumen"
-                        className="p-1.5 rounded-lg text-slate-300 hover:text-red-300 hover:bg-red-500/15 active:scale-95 transition-all shrink-0"
+                        className="p-1.5 rounded-lg text-[#065F46] hover:text-[#BE123C] hover:bg-[#FFF1F2] active:scale-95 transition-all shrink-0"
                       >
                         <X className="w-4 h-4" />
                       </button>
@@ -1900,18 +2106,18 @@ export default function HomePage() {
                   )}
 
                   {docError && (
-                    <div className="mt-2.5 rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2 text-xs text-red-300 flex items-start gap-2">
-                      <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <div className="mt-2.5 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2 text-xs text-[#BE123C] flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
                       <span>{docError}</span>
                     </div>
                   )}
                 </div>
 
-                <div className="flex justify-end">
+                <div className="flex justify-end pt-1">
                   <button
                     type="submit"
                     disabled={startingSimulation || docUploading}
-                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed text-slate-950 font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-lg shadow-amber-500/15 hover:shadow-amber-500/30"
+                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 shadow-md shadow-blue-600/20 hover:shadow-lg hover:shadow-blue-600/25"
                   >
                     {startingSimulation ? (
                       <>
@@ -1931,19 +2137,19 @@ export default function HomePage() {
           </div>
         ) : (
           /* Ruang Simulasi Aktif */
-          <div className="flex-1 flex flex-col min-h-0">
+          <div className="flex-1 flex flex-col min-h-0 relative z-10">
             {/* Header Ruang Simulasi */}
-            <header className="px-4 sm:px-6 py-4 border-b border-slate-800 bg-slate-900/70 backdrop-blur flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <header className="sticky top-0 z-10 px-4 sm:px-6 py-4 border-b border-slate-200 bg-white/95 backdrop-blur flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-2xs">
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-semibold text-white truncate">
+                <h2 className="text-base sm:text-lg font-bold text-[#0F172A] truncate">
                   {activeSession.topic}
                 </h2>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
                   <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-medium border ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold border ${
                       activeSession.mode === 'sidang'
-                        ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
-                        : 'bg-sky-500/10 text-sky-300 border-sky-500/30'
+                        ? 'bg-[#EFF6FF] text-[#1D4ED8] border-blue-200'
+                        : 'bg-indigo-50 text-indigo-700 border-indigo-200'
                     }`}
                   >
                     {activeSession.mode === 'sidang' ? (
@@ -1957,24 +2163,24 @@ export default function HomePage() {
                   </span>
 
                   <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md font-medium border ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-semibold border ${
                       activeSession.strictness === 'killer'
-                        ? 'bg-red-500/15 text-red-300 border-red-500/30'
-                        : 'bg-slate-800 text-slate-300 border-slate-700'
+                        ? 'bg-[#FFF1F2] text-[#BE123C] border-[#FECDD3]'
+                        : 'bg-[#FFFBEB] text-[#B45309] border-[#FDE68A]'
                     }`}
                   >
                     {activeSession.strictness === 'killer' ? (
-                      <Flame className="w-3.5 h-3.5 text-red-400" />
+                      <Flame className="w-3.5 h-3.5 text-[#E11D48]" />
                     ) : (
-                      <Scale className="w-3.5 h-3.5 text-amber-400" />
+                      <Scale className="w-3.5 h-3.5 text-[#B45309]" />
                     )}
                     {activeSession.strictness === 'killer'
                       ? 'Mode Killer'
                       : 'Kritis Standar'}
                   </span>
 
-                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-slate-800/80 border border-slate-700 text-slate-300 font-mono">
-                    <Clock className="w-3.5 h-3.5 text-amber-400" />
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-[#475569] font-mono text-[11px]">
+                    <Clock className="w-3.5 h-3.5 text-[#2563EB]" />
                     Rata-rata latency:{' '}
                     {averageLatencyMs !== null ? `${averageLatencyMs} ms` : '— ms'}
                   </span>
@@ -1982,13 +2188,13 @@ export default function HomePage() {
                   {activeSession.document_name && (
                     <span
                       title={`Dokumen Aktif: ${activeSession.document_name}`}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/35 text-emerald-300 max-w-xs truncate shadow-xs shadow-emerald-500/10"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#ECFDF5] border border-[#A7F3D0] text-[#065F46] max-w-xs truncate"
                     >
-                      <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                      <span className="w-2 h-2 rounded-full bg-[#10B981] animate-pulse shrink-0" />
                       <span className="text-[11px] font-semibold shrink-0">
                         Dokumen Aktif:
                       </span>
-                      <span className="truncate">
+                      <span className="truncate font-medium">
                         {activeSession.document_name}
                       </span>
                     </span>
@@ -2001,7 +2207,7 @@ export default function HomePage() {
                   type="button"
                   onClick={handleEvaluateSession}
                   disabled={evaluating || aiLoading}
-                  className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-500 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 shrink-0 shadow-lg shadow-red-600/20 hover:shadow-red-500/30"
+                  className="px-4 py-2 rounded-xl bg-[#E11D48] hover:bg-[#BE123C] active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 shrink-0 shadow-sm shadow-rose-600/20"
                 >
                   {evaluating ? (
                     <>
@@ -2020,9 +2226,9 @@ export default function HomePage() {
 
             {/* Banner jika sesi selesai */}
             {activeSession.status === 'completed' && (
-              <div className="px-4 sm:px-6 py-3 bg-emerald-500/10 border-b border-emerald-500/30 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-emerald-300 text-sm font-semibold">
-                  <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+              <div className="px-4 sm:px-6 py-3 bg-[#ECFDF5] border-b border-[#A7F3D0] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-[#065F46] text-sm font-semibold">
+                  <CheckCircle2 className="w-5 h-5 text-[#059669] shrink-0" />
                   <span>
                     Simulasi Selesai — Skor Akhir:{' '}
                     {activeSession.final_score !== null
@@ -2033,7 +2239,7 @@ export default function HomePage() {
                 <button
                   type="button"
                   onClick={handleNewSimulation}
-                  className="text-xs px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-semibold transition-all shrink-0"
+                  className="text-xs px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-95 text-white font-semibold transition-all shrink-0 shadow-xs"
                 >
                   Simulasi Baru
                 </button>
@@ -2043,14 +2249,22 @@ export default function HomePage() {
             {/* Daftar Pesan */}
             <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 space-y-5">
               {messagesLoading ? (
-                <div className="h-full flex items-center justify-center text-slate-400 text-sm gap-2">
-                  <Loader2 className="w-5 h-5 animate-spin text-amber-500" />
+                <div className="h-full flex items-center justify-center text-[#64748B] text-sm gap-2">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#2563EB]" />
                   <span>Memuat transkrip sesi...</span>
                 </div>
               ) : (
                 <>
-                  {messages.map((msg) => {
+                  {messages.map((msg, idx) => {
                     const isUser = msg.role === 'user';
+                    const isFinalEvaluationMessage =
+                      !isUser &&
+                      activeSession.status === 'completed' &&
+                      idx === messages.length - 1;
+                    const parsedEvaluation = isFinalEvaluationMessage
+                      ? parseEvaluationReport(msg.content)
+                      : null;
+
                     return (
                       <div
                         key={msg.id}
@@ -2061,39 +2275,50 @@ export default function HomePage() {
                         <div className="flex items-center gap-2 mb-1 px-1">
                           <span
                             className={`text-[11px] font-semibold uppercase tracking-wider ${
-                              isUser ? 'text-slate-400' : 'text-amber-400'
+                              isUser ? 'text-[#2563EB]' : 'text-[#1D4ED8]'
                             }`}
                           >
                             {isUser
                               ? 'Anda'
-                              : activeSession.mode === 'sidang'
-                                ? 'Dosen Penguji AI'
-                                : 'Interviewer AI'}
+                              : isFinalEvaluationMessage
+                                ? 'Laporan Evaluasi Resmi'
+                                : activeSession.mode === 'sidang'
+                                  ? 'Dosen Penguji AI'
+                                  : 'Interviewer AI'}
                           </span>
                         </div>
 
-                        <div
-                          className={`max-w-[90%] sm:max-w-[78%] rounded-2xl px-4 py-3.5 text-sm leading-relaxed ${
-                            isUser
-                              ? 'bg-amber-500/15 border border-amber-500/30 text-slate-100 rounded-tr-sm'
-                              : 'bg-slate-900 border border-slate-800 text-slate-200 rounded-tl-sm shadow-md'
-                          }`}
-                        >
-                          {isUser ? (
-                            <div className="whitespace-pre-wrap break-words">
-                              {msg.content}
-                            </div>
-                          ) : (
-                            <div className="break-words">
-                              <ReactMarkdown components={markdownComponents}>
+                        {parsedEvaluation ? (
+                          <div className="w-full max-w-3xl">
+                            <EvaluationReportCard
+                              report={parsedEvaluation}
+                              fallbackScore={activeSession.final_score}
+                            />
+                          </div>
+                        ) : (
+                          <div
+                            className={`max-w-[90%] sm:max-w-[78%] rounded-2xl px-4 py-3.5 text-sm leading-relaxed shadow-xs ${
+                              isUser
+                                ? 'bg-[#EFF6FF] border border-[#BFDBFE] text-[#0F172A] rounded-tr-sm'
+                                : 'bg-white border border-slate-200 text-[#1E293B] rounded-tl-sm'
+                            }`}
+                          >
+                            {isUser ? (
+                              <div className="whitespace-pre-wrap break-words text-[#0F172A]">
                                 {msg.content}
-                              </ReactMarkdown>
-                            </div>
-                          )}
-                        </div>
+                              </div>
+                            ) : (
+                              <div className="break-words">
+                                <ReactMarkdown components={markdownComponents}>
+                                  {msg.content}
+                                </ReactMarkdown>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
                         {!isUser && msg.latency_ms !== null && (
-                          <span className="mt-1.5 px-1 text-[11px] font-mono text-slate-500">
+                          <span className="mt-1.5 px-1 text-[11px] font-mono text-[#64748B]">
                             Response time: {msg.latency_ms} ms
                           </span>
                         )}
@@ -2104,19 +2329,19 @@ export default function HomePage() {
                   {(aiLoading || evaluating) && (
                     <div className="animate-chat-entry flex flex-col items-start">
                       <div
-                        className={`relative overflow-hidden rounded-2xl rounded-tl-sm px-4 py-3 bg-slate-900 border text-amber-300 text-sm flex items-center gap-2.5 ${
+                        className={`relative overflow-hidden rounded-2xl rounded-tl-sm px-4 py-3 bg-white border text-[#1E293B] text-sm flex items-center gap-2.5 shadow-xs ${
                           activeSession.document_name ||
                           activeSession.document_context
-                            ? 'border-amber-500/40 animate-pulse shadow-md shadow-amber-500/10'
-                            : 'border-slate-800'
+                            ? 'border-blue-300 shadow-sm shadow-blue-600/10'
+                            : 'border-slate-200'
                         }`}
                       >
                         {(activeSession.document_name ||
                           activeSession.document_context) && (
-                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-amber-500/10 to-transparent animate-shimmer-sweep" />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-transparent via-blue-500/10 to-transparent animate-shimmer-sweep" />
                         )}
-                        <Loader2 className="w-4 h-4 animate-spin text-amber-500 relative z-10 shrink-0" />
-                        <span className="relative z-10">
+                        <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] relative z-10 shrink-0" />
+                        <span className="relative z-10 font-medium text-[#334155]">
                           {evaluating
                             ? 'Penguji sedang menyusun laporan evaluasi dan skor akhir...'
                             : activeSession.document_name ||
@@ -2135,9 +2360,9 @@ export default function HomePage() {
 
             {/* Error Banner di Ruang Simulasi */}
             {roomError && (
-              <div className="mx-4 sm:mx-6 mb-3 rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-2.5 text-xs sm:text-sm text-red-300 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="mx-4 sm:mx-6 mb-3 rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-4 py-2.5 text-xs sm:text-sm text-[#BE123C] flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
                 <div className="flex items-start gap-2 min-w-0 flex-1">
-                  <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                  <AlertTriangle className="w-4 h-4 text-[#E11D48] shrink-0 mt-0.5" />
                   <span>{roomError}</span>
                 </div>
                 {lastFailedAction && activeSession.status === 'ongoing' && (
@@ -2145,7 +2370,7 @@ export default function HomePage() {
                     type="button"
                     onClick={handleRetryLastAction}
                     disabled={aiLoading || evaluating}
-                    className="px-3 py-1.5 rounded-lg bg-red-500/20 hover:bg-red-500/30 active:scale-95 border border-red-400/40 text-red-100 text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                    className="px-3 py-1.5 rounded-lg bg-white hover:bg-[#FFE4E6] active:scale-95 border border-[#FECDD3] text-[#BE123C] text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed shadow-2xs"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>Coba Kirim Ulang</span>
@@ -2157,27 +2382,27 @@ export default function HomePage() {
             {/* Input Jawaban */}
             <form
               onSubmit={handleSendAnswer}
-              className="p-4 sm:px-6 border-t border-slate-800 bg-slate-900/80"
+              className="p-4 sm:px-6 border-t border-slate-200 bg-white shadow-[0_-1px_3px_rgba(15,23,42,0.03)]"
             >
               <div className="max-w-4xl mx-auto space-y-2.5">
                 {isRecording && (
-                  <div className="animate-chat-entry rounded-xl border border-red-500/40 bg-red-500/10 px-3.5 py-2 flex items-center justify-between gap-3">
+                  <div className="animate-chat-entry rounded-xl border border-[#FECDD3] bg-[#FFF1F2] px-3.5 py-2 flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="relative flex h-3 w-3 shrink-0">
-                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-red-400 opacity-75" />
-                        <span className="relative inline-flex rounded-full h-3 w-3 bg-red-500" />
+                        <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#F43F5E] opacity-75" />
+                        <span className="relative inline-flex rounded-full h-3 w-3 bg-[#E11D48]" />
                       </span>
-                      <span className="text-xs sm:text-sm font-medium text-red-200 truncate">
+                      <span className="text-xs sm:text-sm font-semibold text-[#BE123C] truncate">
                         Merekam jawaban suara...
                       </span>
-                      <span className="px-2 py-0.5 rounded-md bg-red-950/80 border border-red-500/30 text-xs font-mono text-red-200 shrink-0">
+                      <span className="px-2 py-0.5 rounded-md bg-white border border-[#FECDD3] text-xs font-mono font-semibold text-[#BE123C] shrink-0">
                         {formatRecordingDuration(recordingSeconds)}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={handleStopRecording}
-                      className="px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 active:scale-95 text-white text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 shadow-sm shadow-red-600/30"
+                      className="px-3 py-1.5 rounded-lg bg-[#E11D48] hover:bg-[#BE123C] active:scale-95 text-white text-xs font-semibold transition-all flex items-center gap-1.5 shrink-0 shadow-xs"
                     >
                       <Square className="w-3 h-3 fill-current" />
                       <span>Stop</span>
@@ -2186,8 +2411,8 @@ export default function HomePage() {
                 )}
 
                 {isTranscribing && (
-                  <div className="animate-chat-entry rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 flex items-center gap-2.5 text-xs sm:text-sm text-amber-200">
-                    <Loader2 className="w-4 h-4 animate-spin text-amber-400 shrink-0" />
+                  <div className="animate-chat-entry rounded-xl border border-blue-200 bg-[#EFF6FF] px-3.5 py-2 flex items-center gap-2.5 text-xs sm:text-sm text-[#1D4ED8] font-medium">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#2563EB] shrink-0" />
                     <span>Mentranskripsi &amp; mengirim suara...</span>
                   </div>
                 )}
@@ -2214,7 +2439,7 @@ export default function HomePage() {
                             ? 'Mentranskripsi & mengirim suara...'
                             : 'Tulis atau rekam jawaban argumen Anda... (Enter untuk kirim, Shift+Enter baris baru)'
                     }
-                    className="flex-1 rounded-xl bg-slate-950 border border-slate-800 px-4 py-3 text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-amber-500 disabled:opacity-50 disabled:cursor-not-allowed resize-none"
+                    className="flex-1 rounded-xl bg-[#F8FAFC] focus:bg-white border border-[#CBD5E1] px-4 py-3 text-sm text-[#0F172A] placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] focus:ring-4 focus:ring-blue-600/10 disabled:opacity-60 disabled:bg-slate-100 disabled:cursor-not-allowed transition-all resize-none"
                   />
 
                   <button
@@ -2238,10 +2463,10 @@ export default function HomePage() {
                         ? 'Hentikan rekaman suara'
                         : 'Rekam jawaban suara'
                     }
-                    className={`px-3.5 py-3 rounded-xl font-semibold text-sm transition-all flex items-center gap-2 shrink-0 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`px-3.5 py-3 rounded-xl font-semibold text-sm transition-all flex items-center gap-2 shrink-0 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed ${
                       isRecording
-                        ? 'bg-red-600 hover:bg-red-500 text-white animate-pulse shadow-lg shadow-red-600/30'
-                        : 'bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-amber-500/50 text-slate-200 hover:text-amber-300'
+                        ? 'bg-[#E11D48] hover:bg-[#BE123C] text-white animate-pulse shadow-md shadow-rose-600/25'
+                        : 'bg-slate-100 hover:bg-[#EFF6FF] border border-slate-200 hover:border-blue-300 text-[#475569] hover:text-[#2563EB]'
                     }`}
                   >
                     {isRecording ? (
@@ -2264,7 +2489,7 @@ export default function HomePage() {
                       isTranscribing ||
                       !answerInput.trim()
                     }
-                    className="px-4 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-semibold text-sm transition-all flex items-center gap-2 shrink-0 shadow-md shadow-amber-500/10"
+                    className="px-4 py-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed text-white font-semibold text-sm transition-all flex items-center gap-2 shrink-0 shadow-sm shadow-blue-600/20"
                   >
                     <Send className="w-4 h-4" />
                     <span className="hidden sm:inline">Kirim</span>
